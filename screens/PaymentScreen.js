@@ -20,6 +20,7 @@ export default function PaymentScreen({ route, navigation }) {
   const spotId = routeSpotId || (typeof spot?.id === 'string' ? spot.id.trim() : '');
   const { initPaymentSheet, presentPaymentSheet } = useStripe();
   const [loading, setLoading] = useState(true);
+  const [paymentInProgress, setPaymentInProgress] = useState(false);
   const [ownerAccountId, setOwnerAccountId] = useState(null);
   const [paymentReady, setPaymentReady] = useState(false);
 
@@ -72,7 +73,10 @@ export default function PaymentScreen({ route, navigation }) {
       } catch (error) {
         console.error('❌ Σφάλμα αρχικοποίησης:', error);
         if (mounted) {
-          Alert.alert('Σφάλμα', error.message || 'Δεν μπόρεσε να ξεκινήσει η πληρωμή.');
+          Alert.alert(
+            'Σφάλμα Πληρωμής',
+            'Κάτι πήγε στραβά με την πληρωμή. Παρακαλώ δοκιμάστε ξανά.'
+          );
         }
       } finally {
         if (mounted) setLoading(false);
@@ -87,6 +91,12 @@ export default function PaymentScreen({ route, navigation }) {
   }, [initPaymentSheet, spot?.ownerId, spotId, totalAmount]);
 
   const handlePayment = async () => {
+    if (paymentInProgress || !paymentReady) {
+      return;
+    }
+
+    setPaymentInProgress(true);
+
     try {
       const { error } = await presentPaymentSheet();
 
@@ -94,7 +104,11 @@ export default function PaymentScreen({ route, navigation }) {
         if (error.code === 'Canceled') {
           return;
         }
-        Alert.alert('Σφάλμα Πληρωμής', error.message);
+        console.error('❌ Αποτυχία Payment Sheet:', error.message);
+        Alert.alert(
+          'Σφάλμα Πληρωμής',
+          'Κάτι πήγε στραβά με την πληρωμή. Παρακαλώ δοκιμάστε ξανά.'
+        );
         return;
       }
 
@@ -110,7 +124,12 @@ export default function PaymentScreen({ route, navigation }) {
       );
     } catch (error) {
       console.error('❌ Σφάλμα πληρωμής:', error);
-      Alert.alert('Σφάλμα', 'Κάτι πήγε λάθος με την πληρωμή.');
+      Alert.alert(
+        'Σφάλμα Πληρωμής',
+        'Κάτι πήγε στραβά με την πληρωμή. Παρακαλώ δοκιμάστε ξανά.'
+      );
+    } finally {
+      setPaymentInProgress(false);
     }
   };
 
@@ -149,9 +168,13 @@ export default function PaymentScreen({ route, navigation }) {
       <TouchableOpacity
         style={styles.payButton}
         onPress={handlePayment}
-        disabled={!ownerAccountId || !paymentReady}
+        disabled={!ownerAccountId || !paymentReady || paymentInProgress}
       >
-        <Text style={styles.payButtonText}>💳 Πληρωμή {(totalAmount / 100).toFixed(2)} €</Text>
+        {paymentInProgress ? (
+          <ActivityIndicator color={COLORS.white} />
+        ) : (
+          <Text style={styles.payButtonText}>💳 Πληρωμή {(totalAmount / 100).toFixed(2)} €</Text>
+        )}
       </TouchableOpacity>
     </View>
   );

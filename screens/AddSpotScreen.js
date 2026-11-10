@@ -7,23 +7,12 @@ import {
   ActivityIndicator,
 }
 from 'react-native';
-import { Text, TextInput } from '../i18n';
+import { Text, TextInput, Alert } from '../i18n';
 import { useFocusEffect } from '@react-navigation/native';
 import { collection, addDoc, serverTimestamp } from 'firebase/firestore';
+import * as Location from 'expo-location';
 import { auth, db } from '../firebase';
 import COLORS from '../theme/colors';
-
-const CITY_DEFAULT_COORDS = {
-  'Θεσσαλονίκη': { latitude: 40.6401, longitude: 22.9444 },
-  'Αθήνα': { latitude: 37.9838, longitude: 23.7275 },
-  'Πάτρα': { latitude: 38.2466, longitude: 21.7346 },
-  'Ηράκλειο': { latitude: 35.3387, longitude: 25.1442 },
-  'Λάρισα': { latitude: 39.6390, longitude: 22.4191 },
-  'Βόλος': { latitude: 39.3622, longitude: 22.9477 },
-  'Ιωάννινα': { latitude: 39.6650, longitude: 20.8537 },
-  'Χανιά': { latitude: 35.5138, longitude: 24.0180 },
-  'Ρόδος': { latitude: 36.4351, longitude: 28.2082 },
-};
 
 export default function AddSpotScreen({ navigation }) {
   const [title, setTitle] = useState('');
@@ -31,7 +20,10 @@ export default function AddSpotScreen({ navigation }) {
   const [address, setAddress] = useState('');
   const [price, setPrice] = useState('');
   const [city, setCity] = useState('Θεσσαλονίκη');
+  const [latitude, setLatitude] = useState('');
+  const [longitude, setLongitude] = useState('');
   const [loading, setLoading] = useState(false);
+  const [locating, setLocating] = useState(false);
   const [message, setMessage] = useState('');
 
   const clearForm = () => {
@@ -40,6 +32,8 @@ export default function AddSpotScreen({ navigation }) {
     setAddress('');
     setPrice('');
     setCity('Θεσσαλονίκη');
+    setLatitude('');
+    setLongitude('');
     setMessage('');
   };
 
@@ -50,8 +44,38 @@ export default function AddSpotScreen({ navigation }) {
     }, [])
   );
 
+  const handleUseCurrentLocation = async () => {
+    setLocating(true);
+    setMessage('');
+
+    try {
+      const { status } = await Location.requestForegroundPermissionsAsync();
+      if (status !== 'granted') {
+        setMessage('Χρειάζεται άδεια τοποθεσίας για αυτόματες συντεταγμένες.');
+        return;
+      }
+
+      const currentLocation = await Location.getCurrentPositionAsync({});
+      setLatitude(String(currentLocation.coords.latitude));
+      setLongitude(String(currentLocation.coords.longitude));
+    } catch (error) {
+      console.error('Σφάλμα λήψης τοποθεσίας:', error);
+      Alert.alert('Σφάλμα', 'Δεν ήταν δυνατή η λήψη της τρέχουσας τοποθεσίας.');
+    } finally {
+      setLocating(false);
+    }
+  };
+
   const handleAddSpot = async () => {
-    if (!title || !spotCode || !address || !price || !city) {
+    if (
+      !title.trim() ||
+      !spotCode.trim() ||
+      !address.trim() ||
+      !price.trim() ||
+      !city.trim() ||
+      !latitude.trim() ||
+      !longitude.trim()
+    ) {
       setMessage('Συμπληρώστε όλα τα πεδία.');
       return;
     }
@@ -62,11 +86,25 @@ export default function AddSpotScreen({ navigation }) {
       return;
     }
 
+    const numericLatitude = Number(latitude.trim().replace(',', '.'));
+    const numericLongitude = Number(longitude.trim().replace(',', '.'));
+    if (
+      !Number.isFinite(numericLatitude) ||
+      numericLatitude < -90 ||
+      numericLatitude > 90 ||
+      !Number.isFinite(numericLongitude) ||
+      numericLongitude < -180 ||
+      numericLongitude > 180
+    ) {
+      setMessage('Εισάγετε έγκυρο γεωγραφικό πλάτος και μήκος.');
+      return;
+    }
+
     setLoading(true);
 
     try {
       const user = auth.currentUser;
-      const cityCoords = CITY_DEFAULT_COORDS[city.trim()] || CITY_DEFAULT_COORDS['Θεσσαλονίκη'];
+      const normalizedCity = city.trim();
 
       const newSpot = {
         title: title.trim(),
@@ -74,9 +112,9 @@ export default function AddSpotScreen({ navigation }) {
         address: address.trim(),
         price: numericPrice,
         available: '09:00 - 17:00',
-        latitude: cityCoords.latitude,
-        longitude: cityCoords.longitude,
-        city: city.trim(),
+        latitude: numericLatitude,
+        longitude: numericLongitude,
+        city: normalizedCity,
         ownerId: user?.uid || 'demo_owner',
         active: true,
         createdAt: serverTimestamp(),
@@ -85,7 +123,11 @@ export default function AddSpotScreen({ navigation }) {
       await addDoc(collection(db, 'spots'), newSpot);
       setMessage('Η θέση αποθηκεύτηκε.');
       clearForm();
-      navigation.navigate('Λίστα');
+      navigation.navigate('Χάρτης', {
+        spotCity: normalizedCity,
+        spotLatitude: numericLatitude,
+        spotLongitude: numericLongitude,
+      });
     } catch (error) {
       console.log('Σφάλμα:', error?.message || error);
       setMessage('Δεν μπόρεσε να αποθηκευτεί η θέση.');
@@ -139,6 +181,36 @@ export default function AddSpotScreen({ navigation }) {
         value={city}
         onChangeText={setCity}
       />
+
+      <Text style={styles.label}>Γεωγραφικό πλάτος *</Text>
+      <TextInput
+        style={styles.input}
+        placeholder="π.χ. 40.6401"
+        keyboardType="decimal-pad"
+        value={latitude}
+        onChangeText={setLatitude}
+      />
+
+      <Text style={styles.label}>Γεωγραφικό μήκος *</Text>
+      <TextInput
+        style={styles.input}
+        placeholder="π.χ. 22.9444"
+        keyboardType="decimal-pad"
+        value={longitude}
+        onChangeText={setLongitude}
+      />
+
+      <TouchableOpacity
+        style={[styles.locationButton, locating && styles.buttonDisabled]}
+        onPress={handleUseCurrentLocation}
+        disabled={locating || loading}
+      >
+        {locating ? (
+          <ActivityIndicator color={COLORS.white} />
+        ) : (
+          <Text style={styles.buttonText}>Χρήση τρέχουσας τοποθεσίας</Text>
+        )}
+      </TouchableOpacity>
 
       {message ? <Text style={styles.message}>{message}</Text> : null}
 
@@ -201,6 +273,13 @@ const styles = StyleSheet.create({
   },
   buttonDisabled: {
     backgroundColor: '#999',
+  },
+  locationButton: {
+    backgroundColor: COLORS.secondary,
+    padding: 14,
+    borderRadius: 12,
+    alignItems: 'center',
+    marginTop: 16,
   },
   buttonText: {
     color: COLORS.white,

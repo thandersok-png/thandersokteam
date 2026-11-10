@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   View,
   StyleSheet,
@@ -11,6 +11,7 @@ import { Alert, Text, TextInput, useLanguage } from '../i18n';
 import MapView, { Marker, PROVIDER_GOOGLE } from 'react-native-maps';
 import { Ionicons } from '@expo/vector-icons';
 import * as Location from 'expo-location';
+import { useFocusEffect } from '@react-navigation/native';
 import { collection, getDocs, addDoc, query, where, serverTimestamp } from 'firebase/firestore';
 import { auth, db } from '../firebase';
 import COLORS from '../theme/colors';
@@ -37,7 +38,7 @@ const CITIES = [
 
 const getCityByName = (name) => CITIES.find(city => city.name === name);
 
-export default function MapScreen({ navigation }) {
+export default function MapScreen({ navigation, route }) {
   const { language } = useLanguage();
   const [location, setLocation] = useState(null);
   const [spots, setSpots] = useState([]);
@@ -47,6 +48,7 @@ export default function MapScreen({ navigation }) {
   const [selectedCity, setSelectedCity] = useState('Θεσσαλονίκη');
   const [showCityPicker, setShowCityPicker] = useState(false);
   const [mapRegion, setMapRegion] = useState(null);
+  const pendingSpotRegion = useRef(null);
   const [bookedSpotIds, setBookedSpotIds] = useState([]);
 
   // Modal προσθήκης θέσης
@@ -82,6 +84,12 @@ export default function MapScreen({ navigation }) {
 
   // Ενημέρωση χάρτη όταν αλλάζει πόλη
   useEffect(() => {
+    if (pendingSpotRegion.current?.city === selectedCity) {
+      setMapRegion(pendingSpotRegion.current.region);
+      pendingSpotRegion.current = null;
+      return;
+    }
+
     const cityCoords = getCityByName(selectedCity);
     if (cityCoords) {
       setMapRegion({
@@ -93,23 +101,74 @@ export default function MapScreen({ navigation }) {
     }
   }, [selectedCity]);
 
-  // Φόρτωση θέσεων
-  useEffect(() => {
-    const fetchSpots = async () => {
-      try {
-        const q = query(collection(db, 'spots'), where('city', '==', selectedCity));
-        const querySnapshot = await getDocs(q);
-        const data = [];
-        querySnapshot.forEach((doc) => {
-          data.push({ ...doc.data(), id: doc.id });
+  // Ανανέωση θέσεων κάθε φορά που ανοίγει ο χάρτης.
+  useFocusEffect(
+    useCallback(() => {
+      let isActive = true;
+      const requestedCity =
+        typeof route?.params?.spotCity === 'string'
+          ? route.params.spotCity
+          : selectedCity;
+      const requestedLatitude = Number(route?.params?.spotLatitude);
+      const requestedLongitude = Number(route?.params?.spotLongitude);
+
+      if (route?.params?.spotCity) {
+        setSelectedCity(requestedCity);
+        if (
+          Number.isFinite(requestedLatitude) &&
+          requestedLatitude >= -90 &&
+          requestedLatitude <= 90 &&
+          Number.isFinite(requestedLongitude) &&
+          requestedLongitude >= -180 &&
+          requestedLongitude <= 180
+        ) {
+          const spotRegion = {
+            latitude: requestedLatitude,
+            longitude: requestedLongitude,
+            latitudeDelta: 0.02,
+            longitudeDelta: 0.02,
+          };
+          if (requestedCity === selectedCity) {
+            setMapRegion(spotRegion);
+          } else {
+            pendingSpotRegion.current = {
+              city: requestedCity,
+              region: spotRegion,
+            };
+          }
+        }
+        navigation.setParams({
+          spotCity: undefined,
+          spotLatitude: undefined,
+          spotLongitude: undefined,
         });
-        setSpots(data);
-      } catch (error) {
-        console.error('❌ Σφάλμα φόρτωσης θέσεων:', error);
       }
-    };
-    fetchSpots();
-  }, [selectedCity]);
+
+      const fetchSpots = async () => {
+        try {
+          const q = query(collection(db, 'spots'), where('city', '==', requestedCity));
+          const querySnapshot = await getDocs(q);
+          const data = [];
+          querySnapshot.forEach((doc) => {
+            data.push({ ...doc.data(), id: doc.id });
+          });
+          if (isActive) setSpots(data);
+        } catch (error) {
+          console.error('❌ Σφάλμα φόρτωσης θέσεων:', error);
+        }
+      };
+      fetchSpots();
+      return () => {
+        isActive = false;
+      };
+    }, [
+      navigation,
+      route?.params?.spotCity,
+      route?.params?.spotLatitude,
+      route?.params?.spotLongitude,
+      selectedCity,
+    ])
+  );
 
   // Φόρτωση κλεισμένων θέσεων
   useEffect(() => {
@@ -237,9 +296,16 @@ export default function MapScreen({ navigation }) {
         onLongPress={handleLongPress}
       >
         {spots.map((spot) => {
-          const lat = parseFloat(spot.latitude);
-          const lng = parseFloat(spot.longitude);
-          if (!isNaN(lat) && !isNaN(lng) && lat !== 0 && lng !== 0) {
+          const lat = Number(spot.latitude);
+          const lng = Number(spot.longitude);
+          if (
+            Number.isFinite(lat) &&
+            lat >= -90 &&
+            lat <= 90 &&
+            Number.isFinite(lng) &&
+            lng >= -180 &&
+            lng <= 180
+          ) {
             return (
               <Marker
                 key={spot.id}

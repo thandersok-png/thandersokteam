@@ -5,7 +5,9 @@ import { createDrawerNavigator } from '@react-navigation/drawer';
 import { NavigationContainer } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { Ionicons } from '@expo/vector-icons';
+import { StripeProvider } from '@stripe/stripe-react-native';
 import { auth } from './firebase';
+import { STRIPE_PUBLISHABLE_KEY } from './stripe';
 import { LanguageProvider, Text, useLanguage } from './i18n';
 import AddSpotScreen from './screens/AddSpotScreen';
 import BookingScreen from './screens/BookingScreen';
@@ -162,9 +164,11 @@ function AppContent() {
 
 export default function App() {
   return (
-    <LanguageProvider>
-      <AppContent />
-    </LanguageProvider>
+    <StripeProvider publishableKey={STRIPE_PUBLISHABLE_KEY}>
+      <LanguageProvider>
+        <AppContent />
+      </LanguageProvider>
+    </StripeProvider>
   );
 }
 
