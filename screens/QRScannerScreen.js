@@ -29,20 +29,24 @@ export default function QRScannerScreen({ navigation }) {
         collection(db, 'bookings'),
         where('spotId', '==', payload.spotId),
         where('userId', '==', user.uid),
-        where('status', '==', 'confirmed')
+        where('status', 'in', ['paid', 'confirmed'])
       );
       const snapshot = await getDocs(bookingsQuery);
-      const booking = snapshot.docs.find((item) => item.data().checkInStatus !== 'checked-in');
+      const booking = snapshot.docs.find(
+        (item) =>
+          item.data().checkInStatus !== 'checked_in' &&
+          item.data().checkInStatus !== 'checked-in'
+      );
 
       if (!booking) {
         throw new Error('Δεν βρέθηκε ενεργή κράτηση για αυτή τη θέση.');
       }
 
       await updateDoc(booking.ref, {
-        checkInStatus: 'checked-in',
+        checkInStatus: 'checked_in',
         checkedInAt: serverTimestamp(),
       });
-      Alert.alert('Επιτυχία', 'Η άφιξή σας επιβεβαιώθηκε.', [
+      Alert.alert('Επιτυχής Check-in!', 'Η άφιξή σας επιβεβαιώθηκε και η κράτηση ενημερώθηκε.', [
         { text: 'OK', onPress: () => navigation.goBack() },
       ]);
     } catch (error) {

@@ -154,6 +154,7 @@ export default function BookingScreen({ route, navigation }) {
 
       // 4. Αποθήκευση κράτησης στο Firestore
       const user = auth.currentUser;
+      const endTime = new Date(date.getTime() + hourValue * 60 * 60 * 1000);
       const booking = {
         spotId,
         spotTitle: spot.title,
@@ -161,6 +162,8 @@ export default function BookingScreen({ route, navigation }) {
         userEmail: user?.email || 'demo@test.com',
         date: date.toISOString().split('T')[0],
         startTime: date.toLocaleTimeString('el-GR', { hour: '2-digit', minute: '2-digit' }),
+        startAt: date,
+        endTime,
         hours: hourValue,
         plateNumber: plateNumber.toUpperCase(),
         totalPrice: totalPrice,

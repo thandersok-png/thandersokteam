@@ -137,8 +137,25 @@ export default function AddSpotScreen({ navigation }) {
   };
 
   return (
-    <ScrollView style={styles.container}>
+    <ScrollView
+      style={styles.container}
+      contentContainerStyle={styles.contentContainer}
+    >
       <Text style={styles.header}>Νέα Θέση</Text>
+
+      <TouchableOpacity
+        style={[styles.button, loading && styles.buttonDisabled]}
+        onPress={handleAddSpot}
+        disabled={loading}
+      >
+        {loading ? (
+          <ActivityIndicator color="white" />
+        ) : (
+          <Text style={styles.buttonText}>Αποθήκευση Θέσης</Text>
+        )}
+      </TouchableOpacity>
+
+      {message ? <Text style={styles.message}>{message}</Text> : null}
 
       <Text style={styles.label}>Τίτλος *</Text>
       <TextInput
@@ -212,19 +229,6 @@ export default function AddSpotScreen({ navigation }) {
         )}
       </TouchableOpacity>
 
-      {message ? <Text style={styles.message}>{message}</Text> : null}
-
-      <TouchableOpacity
-        style={[styles.button, loading && styles.buttonDisabled]}
-        onPress={handleAddSpot}
-        disabled={loading}
-      >
-        {loading ? (
-          <ActivityIndicator color="white" />
-        ) : (
-          <Text style={styles.buttonText}>Αποθήκευση Θέσης</Text>
-        )}
-      </TouchableOpacity>
     </ScrollView>
   );
 }
@@ -235,6 +239,9 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.background,
     padding: 20,
     paddingTop: 50,
+  },
+  contentContainer: {
+    paddingBottom: 48,
   },
   header: {
     fontSize: 28,
@@ -268,8 +275,7 @@ const styles = StyleSheet.create({
     padding: 16,
     borderRadius: 12,
     alignItems: 'center',
-    marginTop: 24,
-    marginBottom: 40,
+    marginBottom: 8,
   },
   buttonDisabled: {
     backgroundColor: '#999',

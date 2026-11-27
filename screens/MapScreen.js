@@ -12,9 +12,24 @@ import MapView, { Marker, PROVIDER_GOOGLE } from 'react-native-maps';
 import { Ionicons } from '@expo/vector-icons';
 import * as Location from 'expo-location';
 import { useFocusEffect } from '@react-navigation/native';
-import { collection, getDocs, addDoc, query, where, serverTimestamp } from 'firebase/firestore';
+import {
+  collection,
+  getDocs,
+  addDoc,
+  query,
+  where,
+  serverTimestamp,
+  Timestamp,
+} from 'firebase/firestore';
 import { auth, db } from '../firebase';
 import COLORS from '../theme/colors';
+const GOOGLE_MAPS_API_KEY =
+  require('../app.json')?.expo?.android?.config?.googleMaps?.apiKey;
+const {
+  getBookingStartTime,
+  getBookingEndTime,
+  isBookingCurrentlyActive,
+} = require('../utils/bookingAvailability');
 
 // ✅ Η λίστα των πόλεων — ΜΟΝΟ ΕΔΩ, στην αρχή του αρχείου
 const CITIES = [
@@ -49,7 +64,8 @@ export default function MapScreen({ navigation, route }) {
   const [showCityPicker, setShowCityPicker] = useState(false);
   const [mapRegion, setMapRegion] = useState(null);
   const pendingSpotRegion = useRef(null);
-  const [bookedSpotIds, setBookedSpotIds] = useState([]);
+  const [bookings, setBookings] = useState([]);
+  const [currentTime, setCurrentTime] = useState(Date.now());
 
   // Modal προσθήκης θέσης
   const [showAddModal, setShowAddModal] = useState(false);
@@ -61,6 +77,26 @@ export default function MapScreen({ navigation, route }) {
   const [newSpotCity, setNewSpotCity] = useState('Θεσσαλονίκη');
   const [selectedCoordinates, setSelectedCoordinates] = useState(null);
   const [addingSpot, setAddingSpot] = useState(false);
+  const [isGeocodingAddress, setIsGeocodingAddress] = useState(false);
+  const [addressLookupStatus, setAddressLookupStatus] = useState('idle');
+  const geocodeRequestId = useRef(0);
+  const isAddressManuallyEdited = useRef(false);
+
+  useEffect(() => {
+    const now = Date.now();
+    const transitions = bookings
+      .flatMap((booking) => [
+        getBookingStartTime(booking)?.getTime(),
+        getBookingEndTime(booking)?.getTime(),
+      ])
+      .filter((time) => Number.isFinite(time) && time > now);
+    const nextTransition = transitions.length ? Math.min(...transitions) : now + 60 * 1000;
+    const timer = setTimeout(
+      () => setCurrentTime(Date.now()),
+      Math.min(nextTransition - now, 60 * 1000)
+    );
+    return () => clearTimeout(timer);
+  }, [bookings, currentTime]);
 
   // Φόρτωση τοποθεσίας
   useEffect(() => {
@@ -170,31 +206,111 @@ export default function MapScreen({ navigation, route }) {
     ])
   );
 
-  // Φόρτωση κλεισμένων θέσεων
-  useEffect(() => {
-    const fetchBookings = async () => {
-      try {
-        const today = new Date().toISOString().split('T')[0];
-        const q = query(
-          collection(db, 'bookings'),
-          where('date', '==', today),
-          where('status', '==', 'paid')
-        );
-        const snapshot = await getDocs(q);
-        const ids = [];
-        snapshot.forEach((doc) => {
-          ids.push(doc.data().spotId);
-        });
-        setBookedSpotIds(ids);
-      } catch (error) {
-        console.error('❌ Σφάλμα φόρτωσης κρατήσεων:', error);
+  // Ανανέωση κρατήσεων κάθε φορά που ο χάρτης επιστρέφει στο προσκήνιο.
+  useFocusEffect(
+    useCallback(() => {
+      let isActive = true;
+
+      const fetchBookings = async () => {
+        try {
+          const now = new Date();
+          const today = now.toISOString().split('T')[0];
+          const yesterday = new Date(now.getTime() - 24 * 60 * 60 * 1000)
+            .toISOString()
+            .split('T')[0];
+          const activeBookingsQuery = query(
+            collection(db, 'bookings'),
+            where('endTime', '>', Timestamp.fromDate(now)),
+            where('status', 'in', ['paid', 'confirmed', 'checked_in'])
+          );
+          const legacyBookingsQuery = query(
+            collection(db, 'bookings'),
+            where('date', 'in', [yesterday, today]),
+            where('status', 'in', ['paid', 'confirmed', 'checked_in'])
+          );
+          const [activeSnapshot, legacySnapshot] = await Promise.all([
+            getDocs(activeBookingsQuery),
+            getDocs(legacyBookingsQuery),
+          ]);
+          const bookingDocs = new Map();
+          [...activeSnapshot.docs, ...legacySnapshot.docs].forEach((bookingDoc) => {
+            bookingDocs.set(bookingDoc.id, bookingDoc.data());
+          });
+          if (isActive) setBookings([...bookingDocs.values()]);
+        } catch (error) {
+          console.error('❌ Σφάλμα φόρτωσης κρατήσεων:', error);
+        }
+      };
+
+      fetchBookings();
+
+      return () => {
+        isActive = false;
+      };
+    }, [])
+  );
+
+  const activeBookings = bookings.filter((booking) =>
+    isBookingCurrentlyActive(booking, new Date(currentTime))
+  );
+  const bookedSpotIds = activeBookings
+    .map((booking) => booking.spotId)
+    .filter((spotId) => typeof spotId === 'string' && spotId.length > 0);
+  const checkedInSpotIds = activeBookings
+    .filter(
+      (booking) =>
+        booking.checkInStatus === 'checked_in' ||
+        booking.checkInStatus === 'checked-in'
+    )
+    .map((booking) => booking.spotId)
+    .filter((spotId) => typeof spotId === 'string' && spotId.length > 0);
+
+  const reverseGeocodeCoordinate = async (coordinate, requestId) => {
+    if (typeof GOOGLE_MAPS_API_KEY !== 'string' || !GOOGLE_MAPS_API_KEY.trim()) {
+      console.error('Google Maps API key is missing from app.json configuration.');
+      setIsGeocodingAddress(false);
+      setAddressLookupStatus('error');
+      return;
+    }
+
+    try {
+      const response = await fetch(
+        `https://maps.googleapis.com/maps/api/geocode/json?latlng=${coordinate.latitude},${coordinate.longitude}&language=el&region=gr&key=${encodeURIComponent(GOOGLE_MAPS_API_KEY)}`
+      );
+      if (!response.ok) {
+        throw new Error(`Google Geocoding API request failed (${response.status}).`);
       }
-    };
-    fetchBookings();
-  }, []);
+
+      const result = await response.json();
+      if (requestId !== geocodeRequestId.current) return;
+
+      const formattedAddress = result.results?.[0]?.formatted_address;
+      if (result.status === 'OK' && formattedAddress) {
+        if (!isAddressManuallyEdited.current) {
+          setNewSpotAddress(formattedAddress);
+        }
+        setAddressLookupStatus('success');
+      } else if (result.status === 'ZERO_RESULTS') {
+        setAddressLookupStatus('not-found');
+      } else {
+        throw new Error(
+          result.error_message || `Google Geocoding API returned ${result.status}.`
+        );
+      }
+    } catch (error) {
+      if (requestId !== geocodeRequestId.current) return;
+      console.error('Reverse geocoding failed:', error);
+      setAddressLookupStatus('error');
+    } finally {
+      if (requestId === geocodeRequestId.current) {
+        setIsGeocodingAddress(false);
+      }
+    }
+  };
 
   const handleLongPress = (event) => {
     const { coordinate } = event.nativeEvent;
+    const requestId = ++geocodeRequestId.current;
     setSelectedCoordinates(coordinate);
     setNewSpotTitle('');
     setNewSpotCode('');
@@ -202,7 +318,25 @@ export default function MapScreen({ navigation, route }) {
     setNewSpotPrice('');
     setNewSpotAvailable('');
     setNewSpotCity(selectedCity);
+    isAddressManuallyEdited.current = false;
+    setAddressLookupStatus('idle');
+    setIsGeocodingAddress(true);
     setShowAddModal(true);
+    reverseGeocodeCoordinate(coordinate, requestId);
+  };
+
+  const handleAddressChange = (address) => {
+    isAddressManuallyEdited.current = true;
+    geocodeRequestId.current += 1;
+    setIsGeocodingAddress(false);
+    setAddressLookupStatus('idle');
+    setNewSpotAddress(address);
+  };
+
+  const handleCancelAddSpot = () => {
+    geocodeRequestId.current += 1;
+    setIsGeocodingAddress(false);
+    setShowAddModal(false);
   };
 
   const handleAddSpotFromMap = async () => {
@@ -336,6 +470,9 @@ export default function MapScreen({ navigation, route }) {
           {bookedSpotIds.includes(selectedSpot.id) && (
             <Text style={styles.bookedBadge}>🔴 ΚΛΕΙΣΜΕΝΗ</Text>
           )}
+          {checkedInSpotIds.includes(selectedSpot.id) && (
+            <Text style={styles.checkedInMessage}>✅ CHECK-IN ΟΛΟΚΛΗΡΩΘΗΚΕ</Text>
+          )}
 
           <View style={styles.bar}>
             <Text style={styles.barLabel}>🏷️ Τίτλος</Text>
@@ -413,8 +550,23 @@ export default function MapScreen({ navigation, route }) {
                 style={styles.input}
                 placeholder="π.χ. Αριστοτέλους 12, Θεσσαλονίκη"
                 value={newSpotAddress}
-                onChangeText={setNewSpotAddress}
+                onChangeText={handleAddressChange}
               />
+              {isGeocodingAddress ? (
+                <ActivityIndicator
+                  style={styles.addressLookupIndicator}
+                  size="small"
+                  color={COLORS.primary}
+                />
+              ) : addressLookupStatus === 'not-found' ? (
+                <Text style={styles.addressLookupMessage}>
+                  Δεν βρέθηκε διεύθυνση. Συμπληρώστε την χειροκίνητα.
+                </Text>
+              ) : addressLookupStatus === 'error' ? (
+                <Text style={styles.addressLookupMessage}>
+                  Δεν ήταν δυνατή η αναζήτηση διεύθυνσης. Συμπληρώστε την χειροκίνητα.
+                </Text>
+              ) : null}
 
               <Text style={styles.label}>Τιμή (€/ώρα) *</Text>
               <TextInput
@@ -444,15 +596,19 @@ export default function MapScreen({ navigation, route }) {
               <View style={styles.modalButtonRow}>
                 <TouchableOpacity
                   style={[styles.modalButton, styles.modalCancelButton]}
-                  onPress={() => setShowAddModal(false)}
+                  onPress={handleCancelAddSpot}
                 >
                   <Text style={styles.modalButtonText}>Ακύρωση</Text>
                 </TouchableOpacity>
 
                 <TouchableOpacity
-                  style={[styles.modalButton, styles.modalSaveButton, addingSpot && styles.buttonDisabled]}
+                  style={[
+                    styles.modalButton,
+                    styles.modalSaveButton,
+                    (addingSpot || isGeocodingAddress) && styles.buttonDisabled,
+                  ]}
                   onPress={handleAddSpotFromMap}
-                  disabled={addingSpot}
+                  disabled={addingSpot || isGeocodingAddress}
                 >
                   <Text style={styles.modalButtonText}>
                     {addingSpot ? 'Αποθήκευση...' : '💾 Αποθήκευση'}
@@ -506,6 +662,7 @@ const styles = StyleSheet.create({
   closeButton: { position: 'absolute', top: 10, right: 14, zIndex: 10 },
   closeText: { fontSize: 18, color: '#999', fontWeight: 'bold' },
   bookedBadge: { backgroundColor: '#ffebee', color: '#c62828', fontWeight: 'bold', textAlign: 'center', padding: 6, borderRadius: 8, marginBottom: 10 },
+  checkedInMessage: { color: '#15803d', fontWeight: 'bold', textAlign: 'center', marginBottom: 10 },
   bar: { flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: '#f0f0f0' },
   barLabel: { fontSize: 14, fontWeight: '600', color: COLORS.textLight },
   barValue: { fontSize: 16, fontWeight: 'bold', color: COLORS.text },
@@ -521,6 +678,8 @@ const styles = StyleSheet.create({
   modalSubtitle: { fontSize: 12, color: COLORS.textLight, textAlign: 'center', marginBottom: 16 },
   label: { fontSize: 14, fontWeight: '600', color: COLORS.text, marginTop: 10, marginBottom: 4 },
   input: { backgroundColor: COLORS.white, borderRadius: 10, padding: 12, fontSize: 16, borderWidth: 1, borderColor: COLORS.border },
+  addressLookupIndicator: { marginTop: 8, alignSelf: 'flex-start' },
+  addressLookupMessage: { fontSize: 12, color: COLORS.textLight, marginTop: 6 },
   modalButtonRow: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 20, gap: 10 },
   modalButton: { flex: 1, padding: 14, borderRadius: 10, alignItems: 'center' },
   modalCancelButton: { backgroundColor: COLORS.background, borderWidth: 1, borderColor: COLORS.border },

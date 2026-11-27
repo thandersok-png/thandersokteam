@@ -9,12 +9,17 @@ import {
   RefreshControl,
 } from 'react-native';
 import { Text, TextInput } from '../i18n';
-import { collection, getDocs, query, where } from 'firebase/firestore';
+import { collection, getDocs, query, Timestamp, where } from 'firebase/firestore';
 import NetInfo from '@react-native-community/netinfo';
 import { db } from '../firebase';
 import * as Location from 'expo-location';
 import COLORS from '../theme/colors';
 const { createSpotCache, withCachedSnapshot } = require('../utils/spotCache');
+const {
+  getBookingEndTime,
+  getBookingStartTime,
+  isBookingCurrentlyActive,
+} = require('../utils/bookingAvailability');
 
 const CITIES = [
   { id: 'athens', name: 'Αθήνα', lat: 37.9838, lng: 23.7275 },
@@ -40,7 +45,8 @@ export default function ListScreen({ navigation }) {
   const [sortType, setSortType] = useState('none');
   const [filterAvailable, setFilterAvailable] = useState(false);
   const [userLocation, setUserLocation] = useState(null);
-  const [bookedSpotIds, setBookedSpotIds] = useState([]);
+  const [bookings, setBookings] = useState([]);
+  const [currentTime, setCurrentTime] = useState(Date.now());
   const [statusMessage, setStatusMessage] = useState('');
   const [refreshing, setRefreshing] = useState(false);
   const [offline, setOffline] = useState(false);
@@ -103,20 +109,31 @@ export default function ListScreen({ navigation }) {
   useEffect(() => {
     const fetchBookings = async () => {
       try {
-        const today = new Date().toISOString().split('T')[0];
-        const q = query(
+        const now = new Date();
+        const today = now.toISOString().split('T')[0];
+        const yesterday = new Date(now.getTime() - 24 * 60 * 60 * 1000)
+          .toISOString()
+          .split('T')[0];
+        const activeBookingsQuery = query(
           collection(db, 'bookings'),
-          where('date', '==', today),
-          where('status', '==', 'confirmed')
+          where('endTime', '>', Timestamp.fromDate(now)),
+          where('status', 'in', ['paid', 'confirmed', 'checked_in'])
         );
-        const snapshot = await getDocs(q);
-        const ids = [];
-        snapshot.forEach((doc) => {
-          ids.push(doc.data().spotId);
+        const legacyBookingsQuery = query(
+          collection(db, 'bookings'),
+          where('date', 'in', [yesterday, today]),
+          where('status', 'in', ['paid', 'confirmed', 'checked_in'])
+        );
+        const [activeSnapshot, legacySnapshot] = await Promise.all([
+          getDocs(activeBookingsQuery),
+          getDocs(legacyBookingsQuery),
+        ]);
+        const bookingDocs = new Map();
+        [...activeSnapshot.docs, ...legacySnapshot.docs].forEach((bookingDoc) => {
+          bookingDocs.set(bookingDoc.id, bookingDoc.data());
         });
 
-        setBookedSpotIds(ids);
-        console.log('🔒 Κλεισμένες θέσεις:', ids);
+        setBookings([...bookingDocs.values()]);
       } catch (error) {
         console.error('❌ Σφάλμα φόρτωσης κρατήσεων:', error);
       }
@@ -124,6 +141,29 @@ export default function ListScreen({ navigation }) {
 
     fetchBookings();
   }, []);
+
+  useEffect(() => {
+    const now = Date.now();
+    const transitions = bookings
+      .flatMap((booking) => [
+        getBookingStartTime(booking)?.getTime(),
+        getBookingEndTime(booking)?.getTime(),
+      ])
+      .filter((time) => Number.isFinite(time) && time > now);
+    const nextTransition = transitions.length ? Math.min(...transitions) : now + 60 * 1000;
+    const timer = setTimeout(
+      () => setCurrentTime(Date.now()),
+      Math.min(nextTransition - now, 60 * 1000)
+    );
+    return () => clearTimeout(timer);
+  }, [bookings, currentTime]);
+
+  const activeBookings = bookings.filter((booking) =>
+    isBookingCurrentlyActive(booking, new Date(currentTime))
+  );
+  const bookedSpotIds = activeBookings
+    .map((booking) => booking.spotId)
+    .filter((spotId) => typeof spotId === 'string' && spotId.length > 0);
 
   const applyFiltersAndSort = (data, q, sort, available, location) => {
     let result = [...data];
@@ -218,11 +258,14 @@ export default function ListScreen({ navigation }) {
         collection(db, 'bookings'),
         where('spotId', '==', spotId),
         where('date', '==', today),
-        where('status', '==', 'confirmed')
+        where('status', 'in', ['paid', 'confirmed', 'checked_in'])
       );
 
       const snapshot = await getDocs(q);
-      return snapshot.docs.length > 0;
+      const now = new Date();
+      return snapshot.docs.some((bookingDoc) =>
+        isBookingCurrentlyActive(bookingDoc.data(), now)
+      );
     } catch (error) {
       console.log('Σφάλμα ελέγχου κράτησης:', error);
       return false;
