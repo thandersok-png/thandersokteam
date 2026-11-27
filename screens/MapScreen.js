@@ -53,7 +53,12 @@ const CITIES = [
 
 const getCityByName = (name) => CITIES.find(city => city.name === name);
 
-export default function MapScreen({ navigation, route }) {
+export default function MapScreen({
+  navigation,
+  route,
+  isBookingEnabled,
+  onBookingUnavailable,
+}) {
   const { language } = useLanguage();
   const [location, setLocation] = useState(null);
   const [spots, setSpots] = useState([]);
@@ -391,6 +396,11 @@ export default function MapScreen({ navigation, route }) {
   const handleMarkerPress = (spot) => setSelectedSpot(spot);
   const handleCloseCard = () => setSelectedSpot(null);
   const handleBooking = (spot) => {
+    if (!isBookingEnabled) {
+      onBookingUnavailable();
+      return;
+    }
+
     if (bookedSpotIds.includes(spot.id)) {
       Alert.alert('🔴 Κλεισμένη Θέση', 'Αυτή η θέση είναι ήδη κλεισμένη για σήμερα.');
       return;

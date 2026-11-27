@@ -15,7 +15,12 @@ import { useStripe } from '@stripe/stripe-react-native';
 import { registerForPushNotifications } from '../utils/notifications';
 import COLORS from '../theme/colors';
 
-export default function BookingScreen({ route, navigation }) {
+export default function BookingScreen({
+  route,
+  navigation,
+  isBookingEnabled,
+  onBookingUnavailable,
+}) {
   const { language } = useLanguage();
   const routeParams = route.params || {};
   const spot = routeParams.spot || { title: 'Θέση', price: '1.50' };
@@ -92,6 +97,11 @@ export default function BookingScreen({ route, navigation }) {
   };
 
   const handleBooking = async () => {
+    if (!isBookingEnabled) {
+      onBookingUnavailable();
+      return;
+    }
+
     if (!isHoursValid) {
       Alert.alert('Σφάλμα', 'Η ελάχιστη διάρκεια κράτησης είναι 2 ώρες.');
       return;

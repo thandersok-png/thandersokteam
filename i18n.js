@@ -112,6 +112,8 @@ const translations = {
     'Ώρες': 'Hours',
     'Συντεταγμένες: ': 'Coordinates: ',
     'Κράτηση Θέσης': 'Book a spot',
+    'Οι κρατήσεις ανοίγουν σύντομα!': 'Bookings are opening soon!',
+    'Ευχαριστούμε πολύ για το ενδιαφέρον σας για το ParkShare! Αυτή τη στιγμή ολοκληρώνουμε τις τελευταίες δοκιμές και προσθέτουμε νέες θέσεις στάθμευσης. Οι θέσεις είναι προσωρινά περιορισμένες. Σύντομα θα μπορείτε να κάνετε κρατήσεις και να απολαύσετε το πάρκινγκ σας χωρίς άγχος. Μείνετε συντονισμένοι!': 'Thank you for your interest in ParkShare! We are currently completing our final tests and adding new parking spaces. Spaces are temporarily limited. Soon you will be able to book and enjoy stress-free parking. Stay tuned!',
     'Ημερομηνία': 'Date',
     'Ώρα έναρξης': 'Start time',
     'Διάρκεια (ώρες)': 'Duration (hours)',

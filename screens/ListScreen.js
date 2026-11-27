@@ -35,7 +35,11 @@ const CITIES = [
 
 const spotCache = createSpotCache(10 * 60 * 1000);
 
-export default function ListScreen({ navigation }) {
+export default function ListScreen({
+  navigation,
+  isBookingEnabled,
+  onBookingUnavailable,
+}) {
   const [spots, setSpots] = useState([]);
   const [filteredSpots, setFilteredSpots] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -273,6 +277,11 @@ export default function ListScreen({ navigation }) {
   };
 
   const handleBooking = async (spot) => {
+    if (!isBookingEnabled) {
+      onBookingUnavailable();
+      return;
+    }
+
     const isClosed = bookedSpotIds.includes(spot.id) || (await checkSpotClosed(spot.id));
     if (isClosed) {
       setStatusMessage('Η θέση είναι κλεισμένη για σήμερα.');

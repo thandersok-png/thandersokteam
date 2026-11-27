@@ -8,7 +8,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { StripeProvider } from '@stripe/stripe-react-native';
 import { auth } from './firebase';
 import { STRIPE_PUBLISHABLE_KEY } from './stripe';
-import { LanguageProvider, Text, useLanguage } from './i18n';
+import { Alert, LanguageProvider, Text, useLanguage } from './i18n';
 import AddSpotScreen from './screens/AddSpotScreen';
 import BookingScreen from './screens/BookingScreen';
 import ListScreen from './screens/ListScreen';
@@ -41,7 +41,7 @@ const drawerIcons = {
   'Οδηγός Ιδιοκτήτη': 'book',
 };
 
-function AppDrawer() {
+function AppDrawer({ isBookingEnabled, onBookingUnavailable }) {
   const { language } = useLanguage();
   const english = language === 'en';
   return (
@@ -60,8 +60,24 @@ function AppDrawer() {
         ),
       })}
     >
-      <Drawer.Screen name="Λίστα" component={ListScreen} options={{ title: english ? 'List' : 'Λίστα' }} />
-      <Drawer.Screen name="Χάρτης" component={MapScreen} options={{ title: english ? 'Map' : 'Χάρτης' }} />
+      <Drawer.Screen name="Λίστα" options={{ title: english ? 'List' : 'Λίστα' }}>
+        {(props) => (
+          <ListScreen
+            {...props}
+            isBookingEnabled={isBookingEnabled}
+            onBookingUnavailable={onBookingUnavailable}
+          />
+        )}
+      </Drawer.Screen>
+      <Drawer.Screen name="Χάρτης" options={{ title: english ? 'Map' : 'Χάρτης' }}>
+        {(props) => (
+          <MapScreen
+            {...props}
+            isBookingEnabled={isBookingEnabled}
+            onBookingUnavailable={onBookingUnavailable}
+          />
+        )}
+      </Drawer.Screen>
       <Drawer.Screen name="Προσθήκη" component={AddSpotScreen} options={{ title: english ? 'Add a spot' : 'Προσθήκη' }} />
       <Drawer.Screen name="Οι Θέσεις μου" component={MySpotsScreen} options={{ title: english ? 'My spots' : 'Οι Θέσεις μου' }} />
       <Drawer.Screen name="Σύνδεση Stripe" component={OwnerStripeSetupScreen} options={{ title: english ? 'Stripe setup' : 'Σύνδεση Stripe' }} />
@@ -74,9 +90,16 @@ function AppDrawer() {
       />
       <Drawer.Screen
         name="Κράτηση"
-        component={BookingScreen}
         options={{ title: english ? 'Booking' : 'Κράτηση', drawerItemStyle: { display: 'none' } }}
-      />
+      >
+        {(props) => (
+          <BookingScreen
+            {...props}
+            isBookingEnabled={isBookingEnabled}
+            onBookingUnavailable={onBookingUnavailable}
+          />
+        )}
+      </Drawer.Screen>
       <Drawer.Screen
         name="Payment"
         component={PaymentScreen}
@@ -128,7 +151,14 @@ function AuthenticationStack() {
 function AppContent() {
   const [user, setUser] = useState(null);
   const [initializing, setInitializing] = useState(true);
+  const [isBookingEnabled] = useState(false);
   const { ready: languageReady } = useLanguage();
+  const onBookingUnavailable = () => {
+    Alert.alert(
+      'Οι κρατήσεις ανοίγουν σύντομα!',
+      'Ευχαριστούμε πολύ για το ενδιαφέρον σας για το ParkShare! Αυτή τη στιγμή ολοκληρώνουμε τις τελευταίες δοκιμές και προσθέτουμε νέες θέσεις στάθμευσης. Οι θέσεις είναι προσωρινά περιορισμένες. Σύντομα θα μπορείτε να κάνετε κρατήσεις και να απολαύσετε το πάρκινγκ σας χωρίς άγχος. Μείνετε συντονισμένοι!'
+    );
+  };
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(
@@ -157,7 +187,14 @@ function AppContent() {
 
   return (
     <NavigationContainer>
-      {user ? <AppDrawer /> : <AuthenticationStack />}
+      {user ? (
+        <AppDrawer
+          isBookingEnabled={isBookingEnabled}
+          onBookingUnavailable={onBookingUnavailable}
+        />
+      ) : (
+        <AuthenticationStack />
+      )}
     </NavigationContainer>
   );
 }
