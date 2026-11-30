@@ -99,6 +99,7 @@ const translations = {
     'Τιμή': 'Price',
     'Απόσταση': 'Distance',
     'Διαθέσιμες': 'Available',
+    'Εκτός ωρών λειτουργίας': 'Outside operating hours',
     'Δεν βρέθηκαν θέσεις': 'No spots found',
     'Τιμή από': 'Price from',
     '€/ώρα': '€/hour',

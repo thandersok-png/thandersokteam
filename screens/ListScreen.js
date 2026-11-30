@@ -20,6 +20,7 @@ const {
   getBookingStartTime,
   isBookingCurrentlyActive,
 } = require('../utils/bookingAvailability');
+const { isSpotWithinOperatingHours } = require('../utils/spotOperatingHours');
 
 const CITIES = [
   { id: 'athens', name: 'Αθήνα', lat: 37.9838, lng: 23.7275 },
@@ -282,6 +283,11 @@ export default function ListScreen({
       return;
     }
 
+    if (!isSpotWithinOperatingHours(spot, new Date())) {
+      setStatusMessage('Εκτός ωρών λειτουργίας');
+      return;
+    }
+
     const isClosed = bookedSpotIds.includes(spot.id) || (await checkSpotClosed(spot.id));
     if (isClosed) {
       setStatusMessage('Η θέση είναι κλεισμένη για σήμερα.');
@@ -303,6 +309,10 @@ export default function ListScreen({
 
   const SpotCard = ({ spot }) => {
     const isBooked = bookedSpotIds.includes(spot.id);
+    const isOutsideOperatingHours = !isSpotWithinOperatingHours(
+      spot,
+      new Date(currentTime)
+    );
 
     return (
       <View style={[styles.card, isBooked && styles.cardClosed]}>
@@ -327,12 +337,20 @@ export default function ListScreen({
           </TouchableOpacity>
 
           <TouchableOpacity
-            style={[styles.bookButton, isBooked && styles.bookButtonDisabled]}
+            style={[
+              styles.bookButton,
+              isBooked && styles.bookButtonDisabled,
+              !isBooked && isOutsideOperatingHours && styles.bookButtonUnavailable,
+            ]}
             onPress={() => handleBooking(spot)}
-            disabled={isBooked}
+            disabled={isBooked || isOutsideOperatingHours}
           >
             <Text style={styles.bookButtonText}>
-              {isBooked ? '🔴 Κλεισμένη' : '📅 Κράτηση'}
+              {isBooked
+                ? '🔴 Κλεισμένη'
+                : isOutsideOperatingHours
+                  ? 'Εκτός ωρών λειτουργίας'
+                  : '📅 Κράτηση'}
             </Text>
           </TouchableOpacity>
         </View>
@@ -532,6 +550,7 @@ const styles = StyleSheet.create({
   navButtonText: { color: COLORS.primary, fontWeight: 'bold' },
   bookButton: { flex: 1, backgroundColor: COLORS.primary, padding: 12, borderRadius: 10, alignItems: 'center' },
   bookButtonDisabled: { backgroundColor: '#b71c1c' },
+  bookButtonUnavailable: { backgroundColor: '#999' },
   bookButtonText: { color: COLORS.white, fontWeight: 'bold' },
   emptyText: { textAlign: 'center', color: COLORS.textLight, marginTop: 40 },
 });

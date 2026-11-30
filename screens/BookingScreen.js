@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   View,
   StyleSheet,
@@ -14,6 +14,7 @@ import { PLATFORM_COMMISSION_PERCENT, API_URL } from '../stripe';
 import { useStripe } from '@stripe/stripe-react-native';
 import { registerForPushNotifications } from '../utils/notifications';
 import COLORS from '../theme/colors';
+const { isSpotWithinOperatingHours } = require('../utils/spotOperatingHours');
 
 export default function BookingScreen({
   route,
@@ -30,14 +31,21 @@ export default function BookingScreen({
   const [hours, setHours] = useState('2');
   const [plateNumber, setPlateNumber] = useState('');
   const [loading, setLoading] = useState(false);
+  const [currentTime, setCurrentTime] = useState(Date.now());
 
   const { initPaymentSheet, presentPaymentSheet } = useStripe();
+
+  useEffect(() => {
+    const timer = setInterval(() => setCurrentTime(Date.now()), 60 * 1000);
+    return () => clearInterval(timer);
+  }, []);
 
   // Υπολογισμός τιμών
   const pricePerHour = parseFloat(spot?.price) || 1.5;
   const parsedHours = Number(hours);
   const isHoursValid = Number.isInteger(parsedHours) && parsedHours >= 2;
   const hourValue = isHoursValid ? parsedHours : 2;
+  const isSpotOpen = isSpotWithinOperatingHours(spot, new Date(currentTime));
   const totalPrice = pricePerHour * hourValue;
   const totalPriceInCents = Math.round(totalPrice * 100);
   const commissionInCents = Math.round(totalPriceInCents * (PLATFORM_COMMISSION_PERCENT / 100));
@@ -99,6 +107,11 @@ export default function BookingScreen({
   const handleBooking = async () => {
     if (!isBookingEnabled) {
       onBookingUnavailable();
+      return;
+    }
+
+    if (!isSpotWithinOperatingHours(spot, new Date())) {
+      Alert.alert('Σφάλμα', 'Εκτός ωρών λειτουργίας');
       return;
     }
 
@@ -228,6 +241,9 @@ export default function BookingScreen({
         <Text style={styles.spotAddress}>{spot.address}</Text>
         <Text style={styles.spotPrice}>{pricePerHour} €/ώρα</Text>
       </View>
+      {!isSpotOpen && (
+        <Text style={styles.validationText}>Εκτός ωρών λειτουργίας</Text>
+      )}
 
       <Text style={styles.label}>📆 Ημερομηνία</Text>
       <TouchableOpacity style={styles.dateButton} onPress={() => setShowDatePicker(true)}>
@@ -315,10 +331,10 @@ export default function BookingScreen({
           style={[
             styles.button,
             styles.bookButton,
-            (loading || !isHoursValid) && styles.disabled,
+            (loading || !isHoursValid || !isSpotOpen) && styles.disabled,
           ]}
           onPress={handleBooking}
-          disabled={loading || !isHoursValid}
+          disabled={loading || !isHoursValid || !isSpotOpen}
         >
           <Text style={styles.bookButtonText}>
             {loading ? '⏳ Πληρωμή...' : '💳 Πληρωμή με Stripe'}
