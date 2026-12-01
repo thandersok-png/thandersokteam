@@ -24,6 +24,54 @@ const stripe = require('stripe')(process.env.STRIPE_SECRET_KEY);
 
 const app = express();
 app.use(cors());
+
+app.post('/webhook', express.raw({ type: 'application/json' }), async (req, res) => {
+  const webhookSecret = process.env.STRIPE_WEBHOOK_SECRET;
+
+  if (!webhookSecret) {
+    console.error('❌ Δεν έχει οριστεί το STRIPE_WEBHOOK_SECRET');
+    return res.status(500).json({ error: 'Webhook is not configured' });
+  }
+
+  let event;
+  try {
+    event = stripe.webhooks.constructEvent(
+      req.body,
+      req.headers['stripe-signature'],
+      webhookSecret
+    );
+  } catch (error) {
+    console.error('❌ Σφάλμα επαλήθευσης Stripe webhook:', error);
+    return res.status(400).send(`Webhook Error: ${error.message}`);
+  }
+
+  if (event.type === 'payment_intent.succeeded') {
+    try {
+      const paymentIntent = event.data.object;
+      const bookingsSnapshot = await db
+        .collection('bookings')
+        .where('paymentIntentId', '==', paymentIntent.id)
+        .get();
+
+      if (bookingsSnapshot.empty) {
+        console.error('❌ Δεν βρέθηκε κράτηση για το Payment Intent:', paymentIntent.id);
+        return res.status(500).json({ error: 'Booking not found for payment intent' });
+      }
+
+      const batch = db.batch();
+      bookingsSnapshot.docs.forEach((booking) => {
+        batch.update(booking.ref, { status: 'paid' });
+      });
+      await batch.commit();
+    } catch (error) {
+      console.error('❌ Σφάλμα ενημέρωσης κράτησης από Stripe webhook:', error);
+      return res.status(500).json({ error: 'Could not update booking' });
+    }
+  }
+
+  return res.json({ received: true });
+});
+
 app.use(express.json());
 
 // ==========================================
@@ -121,6 +169,7 @@ app.post('/create-payment-intent', async (req, res) => {
 
     return res.json({
       clientSecret: paymentIntent.client_secret,
+      id: paymentIntent.id,
     });
   } catch (error) {
     console.error('❌ Σφάλμα Payment Intent:', error);
