@@ -1,5 +1,6 @@
 import * as Notifications from 'expo-notifications';
 import * as Device from 'expo-device';
+import Constants from 'expo-constants';
 import { Platform } from 'react-native';
 import { doc, setDoc } from 'firebase/firestore';
 import { auth, db } from '../firebase';
@@ -57,7 +58,12 @@ export const registerForPushNotifications = async () => {
     }
 
     console.log('🎫 Παίρνω push token...');
-    const token = (await Notifications.getExpoPushTokenAsync()).data;
+    const projectId = Constants.expoConfig?.extra?.eas?.projectId;
+    if (!projectId) {
+      throw new Error('Το Expo projectId λείπει από το app config.');
+    }
+
+    const token = (await Notifications.getExpoPushTokenAsync({ projectId })).data;
     console.log('✅ Push Token:', token);
 
     const user = auth.currentUser;
